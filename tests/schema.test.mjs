@@ -13,6 +13,7 @@ const GATED = [
   'newapi_channels',
   'newapi_logs',
   'newapi_options',
+  'newapi_admin',
   'newapi_raw',
 ]
 

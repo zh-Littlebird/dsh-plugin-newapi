@@ -3,13 +3,57 @@
 把 [New API](https://github.com/QuantumNous/new-api) 网关的常用操作做成 DeepSeek Harness（DSH）的一等工具：站点自检、模型列表、对话、向量、令牌、渠道、日志、系统设置，以及一个覆盖全部端点族的通用调用入口。
 
 - **9 个工具 + 设置页**：Host 半暴露工具，Web 半在 `设置 → New API` 注册一个页面，读写同一份 `site.json` 与加密凭据库；两边共用一套自检实现。
-- **9 个工具，按资源组织**：令牌与渠道的增删查改为单个工具内的 `action`，站点配置/自检/额度合并为 `newapi_site`。
+- **9 个工具，按资源组织**：站点配置/自检/额度合并为 `newapi_site`；令牌支持 list / create / delete，渠道支持 list / test。**渠道的增删改、令牌的 update/batchDelete 尚未提供 typed 入口**，仍需 `newapi_raw`（见 §0 能力表）。
 - **未配置就不占位**：没有 baseUrl 时只有 `newapi_site` 注册，其余 8 个工具通过 `when` 条件隐藏，避免每个会话都为不可用的工具付上下文成本。
 - **Host-only bundle**：通过 `dsh.bundle.patch` 安装，不改 Harness 核心源码，也没有前端构建步骤。
 - **零运行时依赖**：只用 Node.js 标准库；不依赖 `@deepseek-ai/*` 包，安装时不需要联网拉依赖。
-- **两套认证严格分开**：`/v1/*` 只用 `sk-` 密钥；`/api/*` 只用系统访问令牌 + `New-Api-User`。`sk-` 密钥不会被发送到管理接口。
+- **两套认证严格分开**：`/v1/*` 只用 `sk-` 密钥；`/api/*` 默认只用系统访问令牌 + `New-Api-User`。**例外**：`/api/log/token`、`/api/usage/token/` 属于“令牌自查询”，走 TokenAuth，必须用 `sk-` 密钥（`newapi_raw` 传 `api:"token"`）。
 - **凭据不进入工具参数**：AI 密钥和访问令牌由用户在本机用 CLI 录入，加密存放在 `$DSH_HOME/newapi/credentials.json`；模型只能看到“已配置/缺失”。
 - **所有出口统一脱敏**：令牌 key、渠道 key、`api_key`、`access_token`、`password` 等字段在返回前掩码；审计日志不记录请求体。
+
+---
+
+## 0. 能力与覆盖（typed vs raw）
+
+`newapi_admin` 由端点注册表驱动：加端点等于加一行数据，不新增工具定义，也不增加每轮的 prompt 成本。下表**由 `scripts/gen-coverage.mjs` 从注册表生成**，不再手写，避免文档与实现再次漂移。
+
+<!-- coverage:start -->
+### 注册表覆盖（`newapi_admin`，由 `scripts/gen-coverage.mjs` 生成）
+
+| 资源 | 动作数 | 只读 | 可逆写 | 破坏性 | 代表性动作 |
+|---|---:|---:|---:|---:|---|
+| 用户（`user`） | 7 | 3 | 3 | 1 | list / search / get / create / update … |
+| 分组（`group`） | 5 | 2 | 2 | 1 | list / prefillList / prefillCreate / prefillUpdate / prefillDelete |
+| 模型元数据（`model`） | 9 | 5 | 3 | 1 | list / search / get / missing / create … |
+| 供应商（`vendor`） | 6 | 3 | 2 | 1 | list / search / get / create / update … |
+| 兑换码（`redemption`） | 7 | 3 | 2 | 2 | list / search / get / create / update … |
+| 渠道（`channel`） | 25 | 10 | 11 | 4 | list / search / get / create / update … |
+| 令牌（`token`） | 5 | 3 | 1 | 1 | list / search / get / update / batchDelete |
+| 日志（`log`） | 7 | 6 | 0 | 1 | list / stat / self / selfStat / search … |
+| 异步任务（`task`） | 4 | 4 | 0 | 0 | list / self / mj / mjSelf |
+| 用量统计（`stats`） | 2 | 2 | 0 | 0 | dataAll / dataSelf |
+| 系统设置（`option`） | 3 | 1 | 1 | 1 | list / update / resetModelRatio |
+| 倍率同步（`ratioSync`） | 2 | 1 | 1 | 0 | channels / fetch |
+| **合计** | **82** |  |  |  |  |
+
+### 专用工具（不在注册表内）
+
+| 资源族 | typed 入口 | 缺口 |
+|---|---|---|
+| 站点 | `newapi_site`：show / set / test / quota | 公告 / 定价 / 初始化等只读端点 |
+| AI 模型列表 | `newapi_models`：openai / anthropic / gemini | 单模型查询 |
+| 对话 | `newapi_chat`：chat / responses / claude / gemini / completions（`n>1` 返回全部 choices） | 流式聚合只对 format=chat |
+| 向量 | `newapi_embed` | Gemini 老式 `/v1/engines/{m}/embeddings` |
+| 渠道 | `newapi_channels`：list / test（全量动作走 `newapi_admin`） | 专用工具不含写动作；用 `newapi_admin` |
+| 令牌 | `newapi_tokens`：list / create / delete（get/update/batchDelete 走 `newapi_admin`） | `/api/usage/token/` 属 sk- 认证面，管理令牌调不到 |
+| 日志 | `newapi_logs`：默认 1 小时窗、解码 `other`、附带 quota-RPM-TPM | self / search / 删除 |
+| 系统设置 | `newapi_options`：只读（写走 `newapi_admin` resource=`option`） | — |
+| 音频 · 图片 · 视频 · 实时语音 | — | multipart / 二进制 / WebSocket，`newapi_raw` 也不支持 |
+
+> 注册表共 **82** 个动作（只读 43 / 可逆写 26 / 破坏性 13），破坏性动作需要 `confirm=true` 且按回读校验 `expect`；可逆写支持 `dryRun=true`。
+<!-- coverage:end -->
+
+> `scripts/probe.mjs` 可对本实例做一次**只读**端点探测（GET only），输出到本地 `fixtures/probe-<host>-<date>.json`（`fixtures/` 已在 `.gitignore` 中忽略，不随插件入库），用来核对该表与站点实际版本是否一致（能区分 301 尾斜杠、TokenAuth 认证面、404 未实现三种情况）。
 
 ---
 
@@ -17,7 +61,7 @@
 
 ### 1.1 前置条件
 
-- DeepSeek Harness `0.2.2-rc.1` 或同系列 `0.2.x`（`engines.dsh: >=0.2.2-rc.1 <0.3.0`）
+- DeepSeek Harness `0.3.0-rc.2` 或同系列 `0.3.x`（`engines.dsh: ^0.3.0-rc.2`）
 - Node.js `>= 22.19`（推荐 24）
 - 一个可访问的 New API 站点；管理接口需要 Admin/Root 账号的系统访问令牌
 
@@ -268,6 +312,6 @@ node tests/run.mjs
 
 ## 8. 兼容性
 
-- 已验证环境：DSH `0.2.2-rc.1`、Node `24.x`、Windows 11；Linux/macOS 未实测。
+- 已验证环境：DSH `0.3.0-rc.2`、Node `24.x`、Windows 11；Linux/macOS 未实测。
 - 不导入任何 `@deepseek-ai/*` 运行时包；工具定义直接使用 Harness 接受的 JSON Schema 子集（`type/oneOf/properties/required/additionalProperties/items/enum/const` + 注解）。
 - 插件只依赖全局 `fetch`、`AbortSignal.timeout`/`AbortSignal.any`（Node 22.19+）与 `node:fs`、`node:crypto`。

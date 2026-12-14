@@ -30,6 +30,7 @@ import { registerChannelsTool } from './lib/tools/channels.js'
 import { registerLogsTool } from './lib/tools/logs.js'
 import { registerOptionsTool } from './lib/tools/options.js'
 import { registerRawTool } from './lib/tools/raw.js'
+import { registerAdminTool } from './lib/tools/admin.js'
 import { mountSettingsRoute } from './lib/settings-route.js'
 
 export const name = 'newapi'
@@ -102,6 +103,7 @@ export function apply(ctx, rawConfig) {
   registerChannelsTool(ctx, deps, needsGateway)
   registerLogsTool(ctx, deps, needsGateway)
   registerOptionsTool(ctx, deps, needsGateway)
+  registerAdminTool(ctx, deps, needsGateway)
   registerRawTool(ctx, deps, needsGateway)
 
   // Settings → New API lives in the Web UI; it writes the same site.json and
